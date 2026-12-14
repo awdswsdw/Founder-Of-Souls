@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+gamers.db
+backups/
+bot.log
+config.py
+*.swp
