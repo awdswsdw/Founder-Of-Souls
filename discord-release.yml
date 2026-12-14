@@ -1,0 +1,45 @@
+name: Discord Release Changelog
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Send detailed changelog to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+        run: |
+          TAG_MSG=$(git tag -l --format="%(contents)" "$TAG_NAME")
+          python3 -c '
+          import os, json, urllib.request
+          tag = os.environ["TAG_NAME"]
+          msg = os.environ["TAG_MSG"].strip() or "Обновление системы."
+          url = os.environ["REPO_URL"]
+          payload = {
+              "username": "Founder Of Souls | Летопись обновлений",
+              "embeds": [{
+                  "title": f"Обновление системы — {tag}",
+                  "description": msg,
+                  "url": url,
+                  "color": 15844367,
+                  "footer": {"text": "Founder Of Souls • GitHub Release"}
+              }]
+          }
+          req = urllib.request.Request(
+              os.environ["WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+          )
+          urllib.request.urlopen(req)
+          '
