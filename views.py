@@ -1,3 +1,4 @@
+from scroll_gen import generate_profile_scroll
 import sqlite3
 import discord
 from database import DB_NAME, is_vip_member, get_member_status_text, get_common_games, steam_code_to_id64
@@ -532,22 +533,27 @@ async def show_next_profile(interaction: discord.Interaction, edit: bool = False
     target_vip, target_member, row = candidates[0]
     target_id, name, games, rank, bio, avatar_url = row
 
-    embed = discord.Embed(title=f"{'[Server Booster / VIP] ' if target_vip else ''}{name}", color=discord.Color.gold() if target_vip else discord.Color.blurple())
-    embed.add_field(name="Статус", value=get_member_status_text(target_member), inline=False)
-    embed.add_field(name="Игры", value=games, inline=False)
+    conn2 = sqlite3.connect(DB_NAME)
+    c2 = conn2.cursor()
+    c2.execute("SELECT COUNT(*) FROM interactions i1 JOIN interactions i2 ON i1.from_user = i2.to_user AND i1.to_user = i2.from_user WHERE i1.from_user = ? AND i1.action = 'like' AND i2.action = 'like'", (target_id,))
+    m_cnt = c2.fetchone()[0]
+    conn2.close()
+
+    scroll_buf = await generate_profile_scroll(
+        name=name, games=games, rank=rank, bio=bio,
+        avatar_url=avatar_url, is_vip=target_vip,
+        status_text=get_member_status_text(target_member),
+        matches_count=m_cnt
+    )
+    file = discord.File(scroll_buf, filename="scroll.png")
     common = get_common_games(my_games, games)
-    if common:
-        embed.add_field(name="Общие дисциплины", value=common, inline=False)
-    embed.add_field(name="Рейтинг / Опыт", value=rank, inline=True)
-    embed.add_field(name="О себе", value=bio, inline=False)
-    if avatar_url:
-        embed.set_thumbnail(url=avatar_url)
+    caption = f"**Общие дисциплины:** {common}" if common else None
 
     view = SwipeView(target_id, interaction.guild_id, is_vip_member(interaction.user), game_filter, online_only)
     if edit:
-        await interaction.edit_original_response(content=None, embed=embed, view=view)
+        await interaction.edit_original_response(content=caption, embed=None, attachments=[file], view=view)
     else:
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        await interaction.response.send_message(content=caption, file=file, view=view, ephemeral=True)
 
 class PartyView(discord.ui.View):
     def __init__(self, leader: discord.Member, game: str, slots: int, desc: str):

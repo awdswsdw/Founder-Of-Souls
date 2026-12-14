@@ -1,3 +1,4 @@
+from scroll_gen import generate_profile_scroll
 import sqlite3
 import discord
 from discord import app_commands
@@ -63,16 +64,13 @@ async def myprofile_cmd(interaction: discord.Interaction):
 
     name, games, rank, bio, avatar_url = row
     vip = is_vip_member(interaction.user)
-    embed = discord.Embed(title=f"Ваша анкета: {name}", color=discord.Color.gold() if vip else discord.Color.blurple())
-    if vip:
-        embed.add_field(name="Привилегии", value="Приоритетный показ анкеты и доступ к Суперлайку", inline=False)
-    embed.add_field(name="Игры", value=games, inline=False)
-    embed.add_field(name="Рейтинг / Опыт", value=rank, inline=True)
-    embed.add_field(name="О себе", value=bio, inline=False)
-    if avatar_url:
-        embed.set_thumbnail(url=avatar_url)
-
-    await interaction.response.send_message(embed=embed, view=MyProfileView(user_id=interaction.user.id), ephemeral=True)
+    scroll_buf = await generate_profile_scroll(
+        name=name, games=games, rank=rank, bio=bio,
+        avatar_url=avatar_url, is_vip=vip,
+        status_text="Ваш личный свиток гильдии"
+    )
+    file = discord.File(scroll_buf, filename="my_scroll.png")
+    await interaction.response.send_message(file=file, view=MyProfileView(user_id=interaction.user.id), ephemeral=True)
 
 @bot.tree.command(name="search", description="Начать поиск напарников")
 @app_commands.describe(game="Название игры для фильтрации", online_only="Только игроки в сети")
