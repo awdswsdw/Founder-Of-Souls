@@ -622,3 +622,118 @@ class MyProfileView(discord.ui.View):
         conn.close()
         await interaction.response.edit_message(content="Ваша анкета удалена из базы данных.", embed=None, view=None)
 
+
+
+class MatchDetailView(discord.ui.View):
+    def __init__(self, partner_id: int, guild_id: int):
+        super().__init__(timeout=180)
+        self.partner_id = partner_id
+        self.guild_id = guild_id
+
+    @discord.ui.button(label="Создать голосовой канал", style=discord.ButtonStyle.success)
+    async def create_voice(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild or interaction.client.get_guild(self.guild_id)
+        if not guild:
+            await interaction.followup.send("Сервер не найден.", ephemeral=True)
+            return
+
+        m1 = guild.get_member(interaction.user.id)
+        m2 = guild.get_member(self.partner_id)
+        if not m1 or not m2:
+            await interaction.followup.send("Один из участников покинул сервер.", ephemeral=True)
+            return
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(connect=False, view_channel=False),
+            m1: discord.PermissionOverwrite(connect=True, speak=True, view_channel=True),
+            m2: discord.PermissionOverwrite(connect=True, speak=True, view_channel=True),
+            guild.me: discord.PermissionOverwrite(connect=True, manage_channels=True, view_channel=True)
+        }
+        try:
+            channel = await guild.create_voice_channel(
+                name=f"Комната | {m1.display_name} & {m2.display_name}",
+                overwrites=overwrites,
+                user_limit=2
+            )
+            temp_voice_channels.add(channel.id)
+            button.disabled = True
+            await interaction.edit_original_response(view=self)
+            await interaction.followup.send(f"Приватный голосовой канал создан: {channel.mention}", ephemeral=True)
+            try:
+                await m2.send(f"Напарник {m1.mention} создал для вас приватный голосовой канал: {channel.mention}")
+            except discord.Forbidden:
+                pass
+        except discord.Forbidden:
+            await interaction.followup.send("У бота нет прав Manage Channels.", ephemeral=True)
+
+    @discord.ui.button(label="Код Steam напарника", style=discord.ButtonStyle.primary)
+    async def get_partner_steam(self, interaction: discord.Interaction, button: discord.ui.Button):
+        conn = sqlite3.connect(DB_NAME)
+        cur = conn.cursor()
+        cur.execute("SELECT steam_code, steam_url FROM profiles WHERE user_id = ?", (self.partner_id,))
+        row = cur.fetchone()
+        conn.close()
+
+        if not row or not row[0]:
+            await interaction.response.send_message("Этот игрок еще не привязал свой Steam через /steam.", ephemeral=True)
+            return
+
+        s_code, s_url = row
+        id64 = steam_code_to_id64(s_code)
+        lines = [f"**Код дружбы Steam игрока <@{self.partner_id}>:**", "```", s_code, "```"]
+        if s_url:
+            lines.append(f"Профиль: {s_url}")
+        if id64:
+            lines.append(f"Быстрое добавление в клиенте: `steam://friends/add/{id64}`")
+        await interaction.response.send_message(chr(10).join(lines), ephemeral=True)
+
+    @discord.ui.button(label="Оставить комментарий", style=discord.ButtonStyle.secondary)
+    async def leave_review(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ReviewModal(target_user_id=self.partner_id))
+
+
+class MatchSelect(discord.ui.Select):
+    def __init__(self, matches_data: list, guild_id: int):
+        self.guild_id = guild_id
+        options = []
+        for uid, name, games, has_steam in matches_data[:25]:
+            steam_mark = " [Steam]" if has_steam else ""
+            desc = (games[:90] + "...") if len(games) > 90 else games
+            options.append(discord.SelectOption(
+                label=f"{name}{steam_mark}"[:100],
+                value=str(uid),
+                description=desc or "Игровая анкета"
+            ))
+        super().__init__(placeholder="Выберите напарника для действий...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction):
+        partner_id = int(self.values[0])
+        conn = sqlite3.connect(DB_NAME)
+        cur = conn.cursor()
+        cur.execute("SELECT name, games, rank, bio, avatar_url, steam_code FROM profiles WHERE user_id = ?", (partner_id,))
+        row = cur.fetchone()
+        conn.close()
+
+        if not row:
+            await interaction.response.send_message("Анкета этого пользователя была удалена.", ephemeral=True)
+            return
+
+        name, games, rank, bio, avatar_url, steam_code = row
+        member = interaction.guild.get_member(partner_id) if interaction.guild else None
+        embed = discord.Embed(title=f"Напарник: {name}", description=f"Профиль Discord: <@{partner_id}>", color=discord.Color.brand_green())
+        embed.add_field(name="Статус", value=get_member_status_text(member), inline=False)
+        embed.add_field(name="Игры", value=games, inline=False)
+        embed.add_field(name="Рейтинг / Опыт", value=rank, inline=True)
+        embed.add_field(name="Steam", value="Привязан" if steam_code else "Не указан", inline=True)
+        embed.add_field(name="О себе", value=bio, inline=False)
+        if avatar_url:
+            embed.set_thumbnail(url=avatar_url)
+
+        await interaction.response.edit_message(embed=embed, view=MatchDetailView(partner_id=partner_id, guild_id=self.guild_id))
+
+
+class MatchesListView(discord.ui.View):
+    def __init__(self, matches_data: list, guild_id: int):
+        super().__init__(timeout=180)
+        self.add_item(MatchSelect(matches_data, guild_id))
